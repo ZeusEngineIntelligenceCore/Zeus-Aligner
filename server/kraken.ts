@@ -12,10 +12,16 @@ interface KrakenResponse<T = any> {
 export class KrakenAPI {
   private apiKey: string;
   private apiSecret: string;
+  private apiKeyValid: boolean = true;
+  private lastKeyError: number = 0;
 
   constructor(apiKey: string, apiSecret: string) {
     this.apiKey = apiKey;
     this.apiSecret = apiSecret;
+  }
+  
+  isApiKeyValid(): boolean {
+    return this.apiKeyValid;
   }
 
   private sign(path: string, data: Record<string, any>): string {
@@ -68,7 +74,17 @@ export class KrakenAPI {
       });
       const result: KrakenResponse<T> = await response.json();
       if (result.error && result.error.length > 0) {
-        console.error("Kraken private API error:", result.error);
+        const isKeyError = result.error.some(e => e.includes("Invalid key") || e.includes("EAPI:Invalid"));
+        if (isKeyError) {
+          this.apiKeyValid = false;
+          const now = Date.now();
+          if (now - this.lastKeyError > 60000) {
+            console.warn("Kraken API key is invalid - private API calls disabled. Check your API credentials.");
+            this.lastKeyError = now;
+          }
+        } else {
+          console.error("Kraken private API error:", result.error);
+        }
         return null;
       }
       return result.result || null;
@@ -84,6 +100,8 @@ export class KrakenAPI {
   }
 
   async getBalance(): Promise<AccountBalance[]> {
+    if (!this.apiKeyValid) return [];
+    
     const result = await this.privatePost<Record<string, string>>("Balance");
     if (!result) return [];
     
