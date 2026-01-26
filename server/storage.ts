@@ -1,37 +1,162 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { 
+  type BotState, 
+  type BotConfig, 
+  type CoinCandidate, 
+  type Trade, 
+  type PortfolioStats,
+  type AccountBalance,
+  defaultBotConfig 
+} from "@shared/schema";
 import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
-
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getBotState(): Promise<BotState>;
+  updateConfig(config: BotConfig): Promise<void>;
+  setRunning(running: boolean): Promise<void>;
+  setLastScanTime(time: number): Promise<void>;
+  setCandidates(candidates: CoinCandidate[]): Promise<void>;
+  addTrade(trade: Trade): Promise<void>;
+  updateTrade(tradeId: string, updates: Partial<Trade>): Promise<void>;
+  closeTrade(tradeId: string, closePrice: number, reason: string): Promise<void>;
+  updatePortfolio(stats: Partial<PortfolioStats>): Promise<void>;
+  setBalances(balances: AccountBalance[]): Promise<void>;
+  setSystemHealth(health: Partial<BotState["systemHealth"]>): Promise<void>;
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+  private state: BotState;
 
   constructor() {
-    this.users = new Map();
+    this.state = {
+      config: { ...defaultBotConfig },
+      isRunning: false,
+      lastScanTime: null,
+      candidates: [],
+      activeTrades: [],
+      closedTrades: [],
+      portfolio: {
+        totalBalanceUsd: 0,
+        availableUsd: 0,
+        lockedUsd: 0,
+        totalPnlToday: 0,
+        totalPnlPercent: 0,
+        winRate: 0,
+        tradesCount: 0,
+        winsCount: 0,
+        lossesCount: 0,
+        avgWin: 0,
+        avgLoss: 0,
+        profitFactor: 0,
+        maxDrawdown: 0,
+      },
+      balances: [],
+      systemHealth: {
+        krakenConnected: false,
+        lastHeartbeat: 0,
+        scannerActive: false,
+        errors: [],
+      },
+    };
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getBotState(): Promise<BotState> {
+    return { ...this.state };
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async updateConfig(config: BotConfig): Promise<void> {
+    this.state.config = { ...config };
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async setRunning(running: boolean): Promise<void> {
+    this.state.isRunning = running;
+    this.state.systemHealth.scannerActive = running;
+  }
+
+  async setLastScanTime(time: number): Promise<void> {
+    this.state.lastScanTime = time;
+  }
+
+  async setCandidates(candidates: CoinCandidate[]): Promise<void> {
+    this.state.candidates = candidates;
+  }
+
+  async addTrade(trade: Trade): Promise<void> {
+    this.state.activeTrades.push(trade);
+    this.recalculatePortfolio();
+  }
+
+  async updateTrade(tradeId: string, updates: Partial<Trade>): Promise<void> {
+    const index = this.state.activeTrades.findIndex(t => t.id === tradeId);
+    if (index >= 0) {
+      this.state.activeTrades[index] = { 
+        ...this.state.activeTrades[index], 
+        ...updates 
+      };
+    }
+  }
+
+  async closeTrade(tradeId: string, closePrice: number, reason: string): Promise<void> {
+    const index = this.state.activeTrades.findIndex(t => t.id === tradeId);
+    if (index >= 0) {
+      const trade = this.state.activeTrades[index];
+      const closedTrade: Trade = {
+        ...trade,
+        currentPrice: closePrice,
+        status: "CLOSED",
+        closeTime: Date.now(),
+        closeReason: reason,
+        pnl: (closePrice - trade.entryPrice) * trade.quantity,
+        pnlPercent: ((closePrice - trade.entryPrice) / trade.entryPrice) * 100,
+      };
+      this.state.activeTrades.splice(index, 1);
+      this.state.closedTrades.push(closedTrade);
+      this.recalculatePortfolio();
+    }
+  }
+
+  async updatePortfolio(stats: Partial<PortfolioStats>): Promise<void> {
+    this.state.portfolio = { ...this.state.portfolio, ...stats };
+  }
+
+  async setBalances(balances: AccountBalance[]): Promise<void> {
+    this.state.balances = balances;
+    const usdBalance = balances.find(b => b.currency === "USD");
+    if (usdBalance) {
+      this.state.portfolio.totalBalanceUsd = usdBalance.total;
+      this.state.portfolio.availableUsd = usdBalance.available;
+      this.state.portfolio.lockedUsd = usdBalance.locked;
+    }
+  }
+
+  async setSystemHealth(health: Partial<BotState["systemHealth"]>): Promise<void> {
+    this.state.systemHealth = { ...this.state.systemHealth, ...health };
+  }
+
+  private recalculatePortfolio(): void {
+    const closed = this.state.closedTrades;
+    const wins = closed.filter(t => t.pnl > 0);
+    const losses = closed.filter(t => t.pnl < 0);
+    
+    this.state.portfolio.tradesCount = closed.length;
+    this.state.portfolio.winsCount = wins.length;
+    this.state.portfolio.lossesCount = losses.length;
+    this.state.portfolio.winRate = closed.length > 0 ? wins.length / closed.length : 0;
+    
+    this.state.portfolio.avgWin = wins.length > 0 
+      ? wins.reduce((sum, t) => sum + t.pnl, 0) / wins.length 
+      : 0;
+    this.state.portfolio.avgLoss = losses.length > 0 
+      ? Math.abs(losses.reduce((sum, t) => sum + t.pnl, 0) / losses.length)
+      : 0;
+    
+    const totalWins = wins.reduce((sum, t) => sum + t.pnl, 0);
+    const totalLosses = Math.abs(losses.reduce((sum, t) => sum + t.pnl, 0));
+    this.state.portfolio.profitFactor = totalLosses > 0 ? totalWins / totalLosses : totalWins > 0 ? Infinity : 0;
+    
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayTrades = closed.filter(t => t.closeTime && t.closeTime >= todayStart.getTime());
+    this.state.portfolio.totalPnlToday = todayTrades.reduce((sum, t) => sum + t.pnl, 0);
   }
 }
 
