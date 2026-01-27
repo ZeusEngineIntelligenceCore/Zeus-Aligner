@@ -180,7 +180,7 @@ export const BotStateSchema = z.object({
 export type BotState = z.infer<typeof BotStateSchema>;
 
 export const defaultBotConfig: BotConfig = {
-  mode: "PAPER",
+  mode: "LIVE",
   enabled: false,
   scanIntervalSec: 30,
   usdPerTrade: 50,
