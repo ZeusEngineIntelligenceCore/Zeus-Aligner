@@ -121,6 +121,15 @@ export function SettingsDialog({ open, onOpenChange, config, onSave }: SettingsD
                 />
               </div>
               <div className="flex items-center justify-between">
+                <Label htmlFor="enableBreakdown">Breakdown (Short) Signals</Label>
+                <Switch
+                  id="enableBreakdown"
+                  checked={localConfig.enableBreakdown}
+                  onCheckedChange={(checked) => updateConfig("enableBreakdown", checked)}
+                  data-testid="switch-breakdown"
+                />
+              </div>
+              <div className="flex items-center justify-between">
                 <Label htmlFor="enableScalping">Scalping Mode</Label>
                 <Switch
                   id="enableScalping"

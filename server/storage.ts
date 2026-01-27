@@ -17,7 +17,7 @@ export interface IStorage {
   setCandidates(candidates: CoinCandidate[]): Promise<void>;
   addTrade(trade: Trade): Promise<void>;
   updateTrade(tradeId: string, updates: Partial<Trade>): Promise<void>;
-  closeTrade(tradeId: string, closePrice: number, reason: string): Promise<void>;
+  closeTrade(tradeId: string, closePrice: number, reason: string, side?: "BUY" | "SELL"): Promise<void>;
   updatePortfolio(stats: Partial<PortfolioStats>): Promise<void>;
   setBalances(balances: AccountBalance[]): Promise<void>;
   setSystemHealth(health: Partial<BotState["systemHealth"]>): Promise<void>;
@@ -95,18 +95,31 @@ export class MemStorage implements IStorage {
     }
   }
 
-  async closeTrade(tradeId: string, closePrice: number, reason: string): Promise<void> {
+  async closeTrade(tradeId: string, closePrice: number, reason: string, side: "BUY" | "SELL" = "BUY"): Promise<void> {
     const index = this.state.activeTrades.findIndex(t => t.id === tradeId);
     if (index >= 0) {
       const trade = this.state.activeTrades[index];
+      const tradeSide = trade.side || side;
+      
+      let pnl: number;
+      let pnlPercent: number;
+      
+      if (tradeSide === "BUY") {
+        pnl = (closePrice - trade.entryPrice) * trade.quantity;
+        pnlPercent = ((closePrice - trade.entryPrice) / trade.entryPrice) * 100;
+      } else {
+        pnl = (trade.entryPrice - closePrice) * trade.quantity;
+        pnlPercent = ((trade.entryPrice - closePrice) / trade.entryPrice) * 100;
+      }
+      
       const closedTrade: Trade = {
         ...trade,
         currentPrice: closePrice,
         status: "CLOSED",
         closeTime: Date.now(),
         closeReason: reason,
-        pnl: (closePrice - trade.entryPrice) * trade.quantity,
-        pnlPercent: ((closePrice - trade.entryPrice) / trade.entryPrice) * 100,
+        pnl,
+        pnlPercent,
       };
       this.state.activeTrades.splice(index, 1);
       this.state.closedTrades.push(closedTrade);

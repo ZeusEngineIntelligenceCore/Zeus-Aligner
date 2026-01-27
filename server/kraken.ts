@@ -9,15 +9,85 @@ interface KrakenResponse<T = any> {
   result?: T;
 }
 
+class RateLimiter {
+  private tokens: number;
+  private maxTokens: number;
+  private refillRate: number;
+  private lastRefill: number;
+  private queue: Array<{ resolve: () => void; cost: number }> = [];
+  private processing = false;
+
+  constructor(maxTokens: number = 15, refillRate: number = 0.33) {
+    this.maxTokens = maxTokens;
+    this.tokens = maxTokens;
+    this.refillRate = refillRate;
+    this.lastRefill = Date.now();
+  }
+
+  private refill(): void {
+    const now = Date.now();
+    const elapsed = (now - this.lastRefill) / 1000;
+    this.tokens = Math.min(this.maxTokens, this.tokens + elapsed * this.refillRate);
+    this.lastRefill = now;
+  }
+
+  async acquire(cost: number = 1): Promise<void> {
+    return new Promise((resolve) => {
+      this.queue.push({ resolve, cost });
+      this.processQueue();
+    });
+  }
+
+  private async processQueue(): Promise<void> {
+    if (this.processing) return;
+    this.processing = true;
+
+    while (this.queue.length > 0) {
+      this.refill();
+      const next = this.queue[0];
+
+      if (this.tokens >= next.cost) {
+        this.tokens -= next.cost;
+        this.queue.shift();
+        next.resolve();
+      } else {
+        const waitTime = Math.ceil((next.cost - this.tokens) / this.refillRate * 1000);
+        await new Promise(r => setTimeout(r, Math.min(waitTime, 3000)));
+      }
+    }
+
+    this.processing = false;
+  }
+
+  getAvailableTokens(): number {
+    this.refill();
+    return this.tokens;
+  }
+}
+
 export class KrakenAPI {
   private apiKey: string;
   private apiSecret: string;
   private apiKeyValid: boolean = true;
   private lastKeyError: number = 0;
+  private publicRateLimiter: RateLimiter;
+  private privateRateLimiter: RateLimiter;
+  private requestCount: number = 0;
+  private lastRequestReset: number = Date.now();
 
   constructor(apiKey: string, apiSecret: string) {
     this.apiKey = apiKey;
     this.apiSecret = apiSecret;
+    this.publicRateLimiter = new RateLimiter(15, 0.33);
+    this.privateRateLimiter = new RateLimiter(20, 0.5);
+  }
+
+  getRequestStats(): { requestCount: number; publicTokens: number; privateTokens: number } {
+    return {
+      requestCount: this.requestCount,
+      publicTokens: Math.floor(this.publicRateLimiter.getAvailableTokens()),
+      privateTokens: Math.floor(this.privateRateLimiter.getAvailableTokens()),
+    };
   }
   
   isApiKeyValid(): boolean {
@@ -37,7 +107,10 @@ export class KrakenAPI {
     return hmac.digest("base64");
   }
 
-  async publicGet<T>(endpoint: string, params?: Record<string, any>): Promise<T | null> {
+  async publicGet<T>(endpoint: string, params?: Record<string, any>, cost: number = 1): Promise<T | null> {
+    await this.publicRateLimiter.acquire(cost);
+    this.requestCount++;
+    
     try {
       const url = new URL(`/0/public/${endpoint}`, KRAKEN_API_URL);
       if (params) {
@@ -48,6 +121,10 @@ export class KrakenAPI {
       });
       const data: KrakenResponse<T> = await response.json();
       if (data.error && data.error.length > 0) {
+        if (data.error.some(e => e.includes("Rate limit"))) {
+          console.warn("Kraken rate limit hit, backing off...");
+          await new Promise(r => setTimeout(r, 5000));
+        }
         console.error("Kraken API error:", data.error);
         return null;
       }
@@ -58,7 +135,10 @@ export class KrakenAPI {
     }
   }
 
-  async privatePost<T>(endpoint: string, data: Record<string, any> = {}): Promise<T | null> {
+  async privatePost<T>(endpoint: string, data: Record<string, any> = {}, cost: number = 1): Promise<T | null> {
+    await this.privateRateLimiter.acquire(cost);
+    this.requestCount++;
+    
     try {
       const path = `/0/private/${endpoint}`;
       const signature = this.sign(path, data);
@@ -74,6 +154,10 @@ export class KrakenAPI {
       });
       const result: KrakenResponse<T> = await response.json();
       if (result.error && result.error.length > 0) {
+        if (result.error.some(e => e.includes("Rate limit"))) {
+          console.warn("Kraken private rate limit hit, backing off...");
+          await new Promise(r => setTimeout(r, 5000));
+        }
         const isKeyError = result.error.some(e => e.includes("Invalid key") || e.includes("EAPI:Invalid"));
         if (isKeyError) {
           this.apiKeyValid = false;
@@ -163,7 +247,7 @@ export class KrakenAPI {
   }
 
   async getOHLC(pair: string, interval: number = 15): Promise<Candle[]> {
-    const result = await this.publicGet<Record<string, any>>("OHLC", { pair, interval });
+    const result = await this.publicGet<Record<string, any>>("OHLC", { pair, interval }, 2);
     if (!result) return [];
     
     const key = Object.keys(result).find(k => k !== "last");

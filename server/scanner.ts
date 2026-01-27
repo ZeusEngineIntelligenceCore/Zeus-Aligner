@@ -5,9 +5,11 @@ import {
   calculatePrebreakoutScore,
   calculateGoldcoinScore,
   calculateSurgeScore,
+  calculateBearishScore,
   calculateLadderTargets,
   calculateStopLoss,
   detectSignalType,
+  type SignalResult,
 } from "./indicators";
 import type { CoinCandidate, BotConfig } from "@shared/schema";
 
@@ -79,20 +81,22 @@ export class MarketScanner {
 
           const indicators = calculateIndicators(candles);
           const { score: goldcoinScore } = calculateGoldcoinScore(candles);
-          const { score: surgeScore } = calculateSurgeScore(candles);
-          const prebreakoutScore = calculatePrebreakoutScore(candles);
-          const signalType = detectSignalType(candles, indicators);
+          const { score: bullishSurge } = calculateSurgeScore(candles, "bullish");
+          const { score: bearishScore } = calculateBearishScore(candles);
+          const prebreakoutScore = calculatePrebreakoutScore(candles, "bullish");
+          const signal = detectSignalType(candles, indicators);
 
-          if (prebreakoutScore < config.minConfidence && signalType === null) continue;
+          if (signal.confidence < config.minConfidence && signal.type === null) continue;
 
-          const stopLoss = calculateStopLoss(ticker.price, indicators.atr, config.atrStopMultiplier);
-          const ladderTargets = calculateLadderTargets(ticker.price, indicators.atr);
+          const side = signal.side;
+          const stopLoss = calculateStopLoss(ticker.price, indicators.atr, config.atrStopMultiplier, side);
+          const ladderTargets = calculateLadderTargets(ticker.price, indicators.atr, side);
 
-          const confidence = Math.max(prebreakoutScore, goldcoinScore, surgeScore);
+          const confidence = Math.max(signal.confidence, prebreakoutScore, goldcoinScore, bullishSurge, bearishScore);
 
           if (confidence < config.minConfidence) continue;
 
-          if (!this.matchesEnabledSignals(signalType, config)) continue;
+          if (!this.matchesEnabledSignals(signal.type, config)) continue;
 
           candidates.push({
             pair: pairKey,
@@ -107,10 +111,12 @@ export class MarketScanner {
             spread,
             indicators,
             goldcoinScore,
-            surgeScore,
+            surgeScore: bullishSurge,
             prebreakoutScore,
-            signalType,
-            scenarios: this.detectScenarios(indicators, goldcoinScore, surgeScore),
+            signalType: signal.type,
+            signalSide: side,
+            signalReason: signal.reason,
+            scenarios: this.detectScenarios(indicators, goldcoinScore, bullishSurge, bearishScore),
             ladderTargets,
             stopLoss,
             confidence,
@@ -157,16 +163,29 @@ export class MarketScanner {
     }
   }
 
-  private detectScenarios(indicators: any, gcScore: number, surgeScore: number): string[] {
+  private detectScenarios(indicators: any, gcScore: number, surgeScore: number, bearishScore: number = 0): string[] {
     const scenarios: string[] = [];
 
     if (gcScore >= 0.7) scenarios.push("COIL_LOAD");
     if (surgeScore >= 0.7) scenarios.push("SQUEEZE_POP");
-    if (indicators.rsi !== null && indicators.rsi < 35) scenarios.push("OVERSOLD_BOUNCE");
+    if (bearishScore >= 0.7) scenarios.push("BEARISH_BREAKDOWN");
+    if (indicators.rsi !== null && indicators.rsi < 30) scenarios.push("OVERSOLD_BOUNCE");
+    if (indicators.rsi !== null && indicators.rsi > 70) scenarios.push("OVERBOUGHT_REVERSAL");
     if (indicators.macdHist !== null && indicators.macdHist > 0 && indicators.macdLine !== null && indicators.macdLine > 0) {
       scenarios.push("MACD_BULLISH");
     }
-    if (indicators.bbWidth !== null && indicators.bbWidth < 0.05) scenarios.push("BB_SQUEEZE");
+    if (indicators.macdHist !== null && indicators.macdHist < 0 && indicators.macdLine !== null && indicators.macdLine < 0) {
+      scenarios.push("MACD_BEARISH");
+    }
+    if (indicators.bbWidth !== null && indicators.bbWidth < 0.04) scenarios.push("BB_SQUEEZE");
+    if (indicators.ema9 !== null && indicators.ema20 !== null && indicators.ema50 !== null) {
+      if (indicators.ema9 > indicators.ema20 && indicators.ema20 > indicators.ema50) {
+        scenarios.push("EMA_BULLISH_STACK");
+      }
+      if (indicators.ema9 < indicators.ema20 && indicators.ema20 < indicators.ema50) {
+        scenarios.push("EMA_BEARISH_STACK");
+      }
+    }
 
     return scenarios;
   }

@@ -22,6 +22,7 @@ export type TradeMode = z.infer<typeof TradeModeSchema>;
 export const SignalTypeSchema = z.enum([
   "PREBREAKOUT",
   "BREAKOUT", 
+  "BREAKDOWN",
   "SCALP",
   "DAYTRADE",
   "SWING"
@@ -83,6 +84,8 @@ export const CoinCandidateSchema = z.object({
   surgeScore: z.number(),
   prebreakoutScore: z.number(),
   signalType: SignalTypeSchema.nullable(),
+  signalSide: OrderSideSchema.optional(),
+  signalReason: z.string().optional(),
   scenarios: z.array(z.string()),
   ladderTargets: z.array(z.number()),
   stopLoss: z.number().nullable(),
@@ -126,6 +129,7 @@ export const BotConfigSchema = z.object({
   atrStopMultiplier: z.number().min(0.5).max(5),
   atrTargetMultiplier: z.number().min(0.5).max(10),
   enablePrebreakout: z.boolean(),
+  enableBreakdown: z.boolean(),
   enableScalping: z.boolean(),
   enableDayTrade: z.boolean(),
   enableSwing: z.boolean(),
@@ -188,6 +192,7 @@ export const defaultBotConfig: BotConfig = {
   atrStopMultiplier: 2.0,
   atrTargetMultiplier: 2.5,
   enablePrebreakout: true,
+  enableBreakdown: true,
   enableScalping: true,
   enableDayTrade: true,
   enableSwing: false,
