@@ -42,22 +42,35 @@ export class TradingEngine {
       return null;
     }
 
+    const side = candidate.signalSide || "BUY";
     const quantity = config.usdPerTrade / candidate.price;
-    const targets = candidate.ladderTargets.length > 0 
-      ? candidate.ladderTargets 
-      : [candidate.price * 1.05, candidate.price * 1.10, candidate.price * 1.15];
+    
+    let targets: number[];
+    let stopLoss: number;
+    
+    if (side === "BUY") {
+      targets = candidate.ladderTargets.length > 0 
+        ? candidate.ladderTargets 
+        : [candidate.price * 1.02, candidate.price * 1.04, candidate.price * 1.06, candidate.price * 1.08, candidate.price * 1.10];
+      stopLoss = candidate.stopLoss || candidate.price * 0.95;
+    } else {
+      targets = candidate.ladderTargets.length > 0 
+        ? candidate.ladderTargets 
+        : [candidate.price * 0.98, candidate.price * 0.96, candidate.price * 0.94, candidate.price * 0.92, candidate.price * 0.90];
+      stopLoss = candidate.stopLoss || candidate.price * 1.05;
+    }
     
     const trade: Trade = {
       id: randomUUID(),
       pair: candidate.pair,
       base: candidate.base,
-      side: "BUY",
+      side,
       signalType: candidate.signalType || "PREBREAKOUT",
       entryPrice: candidate.price,
       currentPrice: candidate.price,
       quantity,
       notional: config.usdPerTrade,
-      stopLoss: candidate.stopLoss || candidate.price * 0.95,
+      stopLoss,
       targets,
       targetsHit: targets.map(() => false),
       status: "PENDING",
@@ -71,22 +84,22 @@ export class TradingEngine {
     if (config.mode === "LIVE") {
       const orderResult = await this.kraken.placeOrder({
         pair: candidate.pair,
-        type: "buy",
+        type: side.toLowerCase() as "buy" | "sell",
         ordertype: "market",
         volume: quantity.toFixed(8),
       });
 
       if (!orderResult || !orderResult.txid || orderResult.txid.length === 0) {
-        console.error(`Failed to place order for ${candidate.pair}`);
+        console.error(`Failed to place ${side} order for ${candidate.pair}`);
         return null;
       }
 
-      console.log(`Order placed: ${orderResult.txid.join(", ")}`);
+      console.log(`${side} order placed: ${orderResult.txid.join(", ")}`);
     }
 
     trade.status = "OPEN";
     await storage.addTrade(trade);
-    console.log(`Trade opened: ${candidate.base}/USD @ ${candidate.price}`);
+    console.log(`${side} trade opened: ${candidate.base}/USD @ ${candidate.price}${candidate.signalReason ? ` (${candidate.signalReason})` : ""}`);
 
     return trade;
   }
@@ -105,21 +118,22 @@ export class TradingEngine {
     const closePrice = currentTicker?.price || trade.currentPrice;
 
     if (state.config.mode === "LIVE") {
+      const closeOrderType = trade.side === "BUY" ? "sell" : "buy";
       const orderResult = await this.kraken.placeOrder({
         pair: trade.pair,
-        type: "sell",
+        type: closeOrderType,
         ordertype: "market",
         volume: trade.quantity.toFixed(8),
       });
 
       if (!orderResult || !orderResult.txid || orderResult.txid.length === 0) {
-        console.error(`Failed to close trade ${tradeId}`);
+        console.error(`Failed to close ${trade.side} trade ${tradeId}`);
         return false;
       }
     }
 
-    await storage.closeTrade(tradeId, closePrice, reason);
-    console.log(`Trade closed: ${trade.base}/USD @ ${closePrice} (${reason})`);
+    await storage.closeTrade(tradeId, closePrice, reason, trade.side);
+    console.log(`${trade.side} trade closed: ${trade.base}/USD @ ${closePrice} (${reason})`);
 
     return true;
   }
@@ -137,12 +151,25 @@ export class TradingEngine {
       if (!ticker) continue;
 
       const currentPrice = ticker.price;
-      const pnl = (currentPrice - trade.entryPrice) * trade.quantity;
-      const pnlPercent = ((currentPrice - trade.entryPrice) / trade.entryPrice) * 100;
+      
+      let pnl: number;
+      let pnlPercent: number;
+      
+      if (trade.side === "BUY") {
+        pnl = (currentPrice - trade.entryPrice) * trade.quantity;
+        pnlPercent = ((currentPrice - trade.entryPrice) / trade.entryPrice) * 100;
+      } else {
+        pnl = (trade.entryPrice - currentPrice) * trade.quantity;
+        pnlPercent = ((trade.entryPrice - currentPrice) / trade.entryPrice) * 100;
+      }
 
       const newTargetsHit = trade.targets.map((target, i) => {
         if (trade.targetsHit[i]) return true;
-        return currentPrice >= target;
+        if (trade.side === "BUY") {
+          return currentPrice >= target;
+        } else {
+          return currentPrice <= target;
+        }
       });
 
       await storage.updateTrade(trade.id, {
@@ -152,29 +179,45 @@ export class TradingEngine {
         targetsHit: newTargetsHit,
       });
 
-      if (currentPrice <= trade.stopLoss) {
-        console.log(`Stop loss hit for ${trade.base}/USD`);
+      let stopHit = false;
+      if (trade.side === "BUY") {
+        stopHit = currentPrice <= trade.stopLoss;
+      } else {
+        stopHit = currentPrice >= trade.stopLoss;
+      }
+
+      if (stopHit) {
+        console.log(`Stop loss hit for ${trade.side} ${trade.base}/USD @ ${currentPrice}`);
         await this.closeTrade(trade.id, "stop_loss");
         continue;
       }
 
       const allTargetsHit = newTargetsHit.every(Boolean);
       if (allTargetsHit) {
-        console.log(`All targets hit for ${trade.base}/USD`);
+        console.log(`All targets hit for ${trade.side} ${trade.base}/USD`);
         await this.closeTrade(trade.id, "take_profit");
         continue;
       }
 
       const targetsHitCount = newTargetsHit.filter(Boolean).length;
       if (targetsHitCount > 0 && trade.targets.length > 0) {
-        const firstTargetDist = trade.targets[0] - trade.entryPrice;
+        const firstTargetDist = Math.abs(trade.targets[0] - trade.entryPrice);
         if (firstTargetDist > 0) {
           const trailingStopDistance = firstTargetDist * 0.5;
-          const newStopLoss = Math.max(trade.stopLoss, trade.entryPrice + trailingStopDistance * (targetsHitCount - 1));
+          let newStopLoss: number;
           
-          if (newStopLoss > trade.stopLoss) {
-            await storage.updateTrade(trade.id, { stopLoss: newStopLoss });
-            console.log(`Trailing stop updated for ${trade.base}/USD: ${newStopLoss}`);
+          if (trade.side === "BUY") {
+            newStopLoss = Math.max(trade.stopLoss, trade.entryPrice + trailingStopDistance * (targetsHitCount - 1));
+            if (newStopLoss > trade.stopLoss) {
+              await storage.updateTrade(trade.id, { stopLoss: newStopLoss });
+              console.log(`Trailing stop updated for BUY ${trade.base}/USD: ${newStopLoss}`);
+            }
+          } else {
+            newStopLoss = Math.min(trade.stopLoss, trade.entryPrice - trailingStopDistance * (targetsHitCount - 1));
+            if (newStopLoss < trade.stopLoss) {
+              await storage.updateTrade(trade.id, { stopLoss: newStopLoss });
+              console.log(`Trailing stop updated for SELL ${trade.base}/USD: ${newStopLoss}`);
+            }
           }
         }
       }
@@ -187,9 +230,29 @@ export class TradingEngine {
     if (!state.isRunning || !state.config.enabled) return;
     if (state.activeTrades.length >= state.config.maxOpenTrades) return;
 
+    const matchesEnabledSignals = (signalType: string | null): boolean => {
+      if (!signalType) return false;
+      switch (signalType) {
+        case "PREBREAKOUT":
+        case "BREAKOUT":
+          return state.config.enablePrebreakout;
+        case "BREAKDOWN":
+          return state.config.enableBreakdown;
+        case "SCALP":
+          return state.config.enableScalping;
+        case "DAYTRADE":
+          return state.config.enableDayTrade;
+        case "SWING":
+          return state.config.enableSwing;
+        default:
+          return false;
+      }
+    };
+
     const eligibleCandidates = state.candidates.filter(c => 
       c.confidence >= state.config.minConfidence &&
       c.signalType !== null &&
+      matchesEnabledSignals(c.signalType) &&
       !state.activeTrades.some(t => t.pair === c.pair)
     );
 
