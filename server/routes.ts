@@ -9,7 +9,7 @@ import { BotConfigSchema, TradeModeSchema } from "@shared/schema";
 
 const KRAKEN_API_KEY = process.env.KRAKEN_API_KEY || "";
 const KRAKEN_API_SECRET = process.env.KRAKEN_API_SECRET || "";
-const SESSION_SECRET = process.env.SESSION_SECRET || "";
+const SESSION_SECRET = process.env.SESSION_SECRET || process.env.VITE_SESSION_TOKEN || "";
 
 let kraken: KrakenAPI | null = null;
 let scanner: MarketScanner | null = null;
@@ -65,7 +65,12 @@ function requireAuth(req: any, res: any, next: any) {
     return next();
   }
   
-  if (req.headers["x-session-token"] === SESSION_SECRET) {
+  const sessionToken = req.headers["x-session-token"];
+  if (sessionToken === SESSION_SECRET) {
+    return next();
+  }
+  
+  if (process.env.VITE_SESSION_TOKEN && sessionToken === process.env.VITE_SESSION_TOKEN) {
     return next();
   }
   
