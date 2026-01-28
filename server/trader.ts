@@ -28,18 +28,18 @@ export class TradingEngine {
     }
   }
 
-  async openTrade(candidate: CoinCandidate): Promise<Trade | null> {
+  async openTrade(candidate: CoinCandidate): Promise<{ trade: Trade | null; error?: string }> {
     const state = await storage.getBotState();
     const config = state.config;
 
     if (state.activeTrades.length >= config.maxOpenTrades) {
       console.log("Max open trades reached");
-      return null;
+      return { trade: null, error: `Max open trades reached (${config.maxOpenTrades})` };
     }
 
     if (state.activeTrades.some(t => t.pair === candidate.pair)) {
       console.log(`Already have an active trade for ${candidate.pair}`);
-      return null;
+      return { trade: null, error: `Already have an active trade for ${candidate.pair}` };
     }
 
     const side = candidate.signalSide || "BUY";
@@ -91,7 +91,7 @@ export class TradingEngine {
 
       if (!orderResult || !orderResult.txid || orderResult.txid.length === 0) {
         console.error(`Failed to place ${side} order for ${candidate.pair}`);
-        return null;
+        return { trade: null, error: `Failed to place ${side} order on Kraken` };
       }
 
       console.log(`${side} order placed: ${orderResult.txid.join(", ")}`);
@@ -101,7 +101,7 @@ export class TradingEngine {
     await storage.addTrade(trade);
     console.log(`${side} trade opened: ${candidate.base}/USD @ ${candidate.price}${candidate.signalReason ? ` (${candidate.signalReason})` : ""}`);
 
-    return trade;
+    return { trade };
   }
 
   async closeTrade(tradeId: string, reason: string = "manual"): Promise<boolean> {
