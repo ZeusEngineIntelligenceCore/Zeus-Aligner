@@ -41,3 +41,12 @@ waitForPort = 5000
 
 [userenv.shared]
 VITE_SESSION_TOKEN = "bot-session-2024"
+
+[rules]
+
+[rules.formatter]
+
+[rules.formatter.fileExtensions]
+
+[rules.formatter.fileExtensions.".json"]
+id = "module:nodejs-20/formatter:prettier"
