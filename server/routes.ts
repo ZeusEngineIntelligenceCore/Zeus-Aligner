@@ -213,19 +213,19 @@ export async function registerRoutes(
       }
 
       if (trader) {
-        const trade = await trader.openTrade(candidate);
-        if (trade) {
+        const result = await trader.openTrade(candidate);
+        if (result.trade) {
           const updatedState = await storage.getBotState();
           broadcastState(updatedState);
-          res.json({ success: true, trade });
+          res.json({ success: true, trade: result.trade });
         } else {
-          res.status(400).json({ error: "Failed to open trade" });
+          res.status(400).json({ error: result.error || "Failed to open trade" });
         }
       } else {
         res.status(400).json({ error: "Trader not initialized" });
       }
     } catch (error) {
-      res.status(500).json({ error: "Failed to open trade" });
+      res.status(500).json({ error: "Failed to open trade: " + (error instanceof Error ? error.message : "Unknown error") });
     }
   });
 
