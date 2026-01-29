@@ -1,5 +1,6 @@
 import { KrakenAPI } from "./kraken";
 import { storage } from "./storage";
+import { telegram } from "./telegram";
 import type { CoinCandidate, Trade, BotConfig } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -101,6 +102,8 @@ export class TradingEngine {
     await storage.addTrade(trade);
     console.log(`${side} trade opened: ${candidate.base}/USD @ ${candidate.price}${candidate.signalReason ? ` (${candidate.signalReason})` : ""}`);
 
+    telegram.notifyTradeOpened(trade);
+
     return { trade };
   }
 
@@ -134,6 +137,12 @@ export class TradingEngine {
 
     await storage.closeTrade(tradeId, closePrice, reason, trade.side);
     console.log(`${trade.side} trade closed: ${trade.base}/USD @ ${closePrice} (${reason})`);
+
+    const updatedState = await storage.getBotState();
+    const closedTrade = updatedState.closedTrades.find(t => t.id === tradeId);
+    if (closedTrade) {
+      telegram.notifyTradeClosed(closedTrade);
+    }
 
     return true;
   }

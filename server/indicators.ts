@@ -442,3 +442,178 @@ export function detectSignalType(candles: Candle[], indicators: Indicators): Sig
 
   return { type: null, side: "BUY", confidence: 0, reason: "" };
 }
+
+export interface MultiTimeframeData {
+  m1: Candle[];
+  m5: Candle[];
+  m15: Candle[];
+  h1: Candle[];
+  h4: Candle[];
+  d1: Candle[];
+}
+
+export function calculateMultiTimeframeScore(mtf: MultiTimeframeData): number {
+  let score = 0;
+  let factors = 0;
+
+  const timeframes: { candles: Candle[]; weight: number }[] = [
+    { candles: mtf.m5, weight: 0.10 },
+    { candles: mtf.m15, weight: 0.15 },
+    { candles: mtf.h1, weight: 0.25 },
+    { candles: mtf.h4, weight: 0.25 },
+    { candles: mtf.d1, weight: 0.25 },
+  ];
+
+  for (const { candles, weight } of timeframes) {
+    if (candles.length < 26) continue;
+
+    const closes = candles.map(c => c.close);
+    const indicators = calculateIndicators(candles);
+
+    let tfScore = 0;
+    let tfFactors = 0;
+
+    if (indicators.rsi !== null) {
+      if (indicators.rsi < 30) tfScore += 0.8;
+      else if (indicators.rsi < 40) tfScore += 0.6;
+      else if (indicators.rsi > 70) tfScore -= 0.5;
+      else if (indicators.rsi >= 50 && indicators.rsi <= 65) tfScore += 0.4;
+      tfFactors++;
+    }
+
+    if (indicators.macdHist !== null) {
+      if (indicators.macdHist > 0) tfScore += 0.6;
+      else if (indicators.macdHist < 0) tfScore -= 0.3;
+      tfFactors++;
+    }
+
+    if (indicators.ema9 !== null && indicators.ema20 !== null && indicators.ema50 !== null) {
+      if (indicators.ema9 > indicators.ema20 && indicators.ema20 > indicators.ema50) {
+        tfScore += 0.8;
+      } else if (indicators.ema9 < indicators.ema20 && indicators.ema20 < indicators.ema50) {
+        tfScore -= 0.5;
+      } else if (indicators.ema9 > indicators.ema20) {
+        tfScore += 0.3;
+      }
+      tfFactors++;
+    }
+
+    if (indicators.volumeRatio !== null) {
+      if (indicators.volumeRatio > 1.5) tfScore += 0.5;
+      else if (indicators.volumeRatio > 1.0) tfScore += 0.2;
+      tfFactors++;
+    }
+
+    if (indicators.bbWidth !== null && indicators.bbUpper !== null && indicators.bbLower !== null) {
+      const lastClose = closes[closes.length - 1];
+      const bbPosition = (lastClose - indicators.bbLower) / (indicators.bbUpper - indicators.bbLower);
+      
+      if (indicators.bbWidth < 0.04) {
+        tfScore += 0.6;
+      }
+      if (bbPosition < 0.2) {
+        tfScore += 0.4;
+      } else if (bbPosition > 0.8) {
+        tfScore -= 0.3;
+      }
+      tfFactors++;
+    }
+
+    if (tfFactors > 0) {
+      const normalizedTfScore = Math.max(0, Math.min(1, (tfScore / tfFactors + 1) / 2));
+      score += normalizedTfScore * weight;
+      factors += weight;
+    }
+  }
+
+  return factors > 0 ? score / factors : 0.5;
+}
+
+export function calculateAdvancedScore(candles: Candle[]): { score: number; signals: string[] } {
+  if (candles.length < 100) return { score: 0, signals: [] };
+
+  const signals: string[] = [];
+  let score = 0;
+
+  const closes = candles.map(c => c.close);
+  const volumes = candles.map(c => c.volume);
+  const highs = candles.map(c => c.high);
+  const lows = candles.map(c => c.low);
+
+  const rsi = calculateRSI(closes, 14) || 50;
+  const { macdLine, macdSignal, macdHist } = calculateMACD(closes);
+
+  const ema8 = calculateEMA(closes, 8);
+  const ema21 = calculateEMA(closes, 21);
+  const ema55 = calculateEMA(closes, 55);
+  const ema200 = calculateEMA(closes, 200);
+
+  if (ema8 && ema21 && ema55) {
+    if (ema8 > ema21 && ema21 > ema55) {
+      score += 0.15;
+      signals.push("EMA_BULLISH_STACK");
+    }
+    if (ema8 < ema21 && ema21 < ema55) {
+      score -= 0.10;
+      signals.push("EMA_BEARISH_STACK");
+    }
+  }
+
+  if (ema200 && closes[closes.length - 1] > ema200) {
+    score += 0.10;
+    signals.push("ABOVE_200EMA");
+  }
+
+  const recentVols = volumes.slice(-30);
+  const avgVol = recentVols.reduce((a, b) => a + b, 0) / recentVols.length;
+  const currentVol = volumes[volumes.length - 1];
+  if (currentVol > avgVol * 2.0) {
+    score += 0.12;
+    signals.push("VOLUME_SPIKE");
+  }
+
+  const atr14 = calculateATR(highs, lows, closes, 14);
+  const atr50 = calculateATR(highs.slice(-50), lows.slice(-50), closes.slice(-50), 14);
+  if (atr14 && atr50 && atr14 < atr50 * 0.7) {
+    score += 0.15;
+    signals.push("VOLATILITY_CONTRACTION");
+  }
+
+  if (rsi >= 40 && rsi <= 60 && macdHist !== null && Math.abs(macdHist) < closes[closes.length - 1] * 0.001) {
+    score += 0.20;
+    signals.push("COIL_PATTERN");
+  }
+
+  const compression = calculateEMACompression(closes);
+  if (compression < 0.008) {
+    score += 0.18;
+    signals.push("TIGHT_COMPRESSION");
+  }
+
+  const recentHighs = highs.slice(-20);
+  const recentLows = lows.slice(-20);
+  const resistance = Math.max(...recentHighs);
+  const support = Math.min(...recentLows);
+  const currentClose = closes[closes.length - 1];
+  
+  if (currentClose > resistance * 0.995) {
+    score += 0.15;
+    signals.push("NEAR_RESISTANCE_BREAKOUT");
+  }
+  if (currentClose < support * 1.005) {
+    score += 0.10;
+    signals.push("NEAR_SUPPORT_BOUNCE");
+  }
+
+  const recentCloses = closes.slice(-5);
+  const momentum = recentCloses.every((c, i) => i === 0 || c >= recentCloses[i - 1]);
+  if (momentum && macdHist !== null && macdHist > 0) {
+    score += 0.10;
+    signals.push("MOMENTUM_BUILDING");
+  }
+
+  return {
+    score: Math.max(0, Math.min(1, score)),
+    signals,
+  };
+}

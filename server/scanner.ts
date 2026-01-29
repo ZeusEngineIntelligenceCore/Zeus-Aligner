@@ -1,5 +1,6 @@
 import { KrakenAPI } from "./kraken";
 import { storage } from "./storage";
+import { telegram } from "./telegram";
 import {
   calculateIndicators,
   calculatePrebreakoutScore,
@@ -9,17 +10,39 @@ import {
   calculateLadderTargets,
   calculateStopLoss,
   detectSignalType,
+  calculateMultiTimeframeScore,
   type SignalResult,
 } from "./indicators";
-import type { CoinCandidate, BotConfig } from "@shared/schema";
+import type { CoinCandidate, BotConfig, Candle } from "@shared/schema";
+
+interface CachedOHLC {
+  data: Candle[];
+  timestamp: number;
+}
 
 export class MarketScanner {
   private kraken: KrakenAPI;
   private scanInterval: NodeJS.Timeout | null = null;
   private isScanning = false;
+  private ohlcCache: Map<string, CachedOHLC> = new Map();
+  private cacheMaxAge = 60000;
 
   constructor(kraken: KrakenAPI) {
     this.kraken = kraken;
+  }
+
+  private async getCachedOHLC(pair: string, interval: number): Promise<Candle[]> {
+    const cacheKey = `${pair}_${interval}`;
+    const cached = this.ohlcCache.get(cacheKey);
+    const now = Date.now();
+
+    if (cached && (now - cached.timestamp) < this.cacheMaxAge) {
+      return cached.data;
+    }
+
+    const candles = await this.kraken.getOHLC(pair, interval);
+    this.ohlcCache.set(cacheKey, { data: candles, timestamp: now });
+    return candles;
   }
 
   async start(): Promise<void> {
@@ -76,8 +99,10 @@ export class MarketScanner {
           const spread = ticker.ask > 0 ? ((ticker.ask - ticker.bid) / ticker.ask) * 100 : 0;
           if (spread > config.maxSpreadPercent) continue;
 
-          const candles = await this.kraken.getOHLC(pairKey, 15);
+          const candles = await this.getCachedOHLC(pairKey, 15);
           if (candles.length < 50) continue;
+
+          await this.delay(100);
 
           const indicators = calculateIndicators(candles);
           const { score: goldcoinScore } = calculateGoldcoinScore(candles);
@@ -132,10 +157,42 @@ export class MarketScanner {
       candidates.sort((a, b) => b.confidence - a.confidence);
       const topCandidates = candidates.slice(0, 20);
 
-      await storage.setCandidates(topCandidates);
+      const enhancedCandidates: CoinCandidate[] = [];
+      for (const candidate of topCandidates.slice(0, 10)) {
+        try {
+          const [m5, m15, h1, h4, d1] = await Promise.all([
+            this.getCachedOHLC(candidate.pair, 5),
+            this.getCachedOHLC(candidate.pair, 15),
+            this.getCachedOHLC(candidate.pair, 60),
+            this.getCachedOHLC(candidate.pair, 240),
+            this.getCachedOHLC(candidate.pair, 1440),
+          ]);
+
+          const mtfData = { m1: [], m5, m15, h1, h4, d1 };
+          const mtfScore = calculateMultiTimeframeScore(mtfData);
+          const enhancedConfidence = (candidate.confidence * 0.7) + (mtfScore * 0.3);
+
+          enhancedCandidates.push({
+            ...candidate,
+            confidence: enhancedConfidence,
+          });
+
+          await this.delay(200);
+        } catch (error) {
+          enhancedCandidates.push(candidate);
+        }
+      }
+
+      for (const candidate of topCandidates.slice(10)) {
+        enhancedCandidates.push(candidate);
+      }
+
+      enhancedCandidates.sort((a, b) => b.confidence - a.confidence);
+
+      await storage.setCandidates(enhancedCandidates);
       await storage.setLastScanTime(Date.now());
 
-      console.log(`Scan complete: ${topCandidates.length} candidates found`);
+      console.log(`Scan complete: ${enhancedCandidates.length} candidates found`);
       this.isScanning = false;
       return topCandidates;
     } catch (error) {
