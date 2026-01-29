@@ -33,6 +33,11 @@ import {
   BarChart3,
   Zap,
   RefreshCw,
+  Shield,
+  Coins,
+  AlertTriangle,
+  Clock,
+  Gauge,
 } from "lucide-react";
 
 export default function Dashboard() {
@@ -95,6 +100,7 @@ export default function Dashboard() {
       scannerActive: false,
       errors: [],
     },
+    balances: localState.balances || botState?.balances || [],
   };
 
   const toggleBotMutation = useMutation({
@@ -378,6 +384,93 @@ export default function Dashboard() {
                 </div>
               </CardContent>
             </Card>
+
+            <Card className="overflow-visible" data-testid="risk-metrics">
+              <CardHeader className="p-4 pb-2">
+                <CardTitle className="text-base font-bold flex items-center gap-2">
+                  <Shield className="h-4 w-4" />
+                  Risk Controls
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 pt-2 space-y-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">Daily Loss Limit</span>
+                    <span className="font-mono text-sm">${state.config.maxDailyLoss}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-muted/50 overflow-hidden">
+                    <div 
+                      className="h-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                      style={{ 
+                        width: `${Math.min(100, (Math.abs(state.portfolio.totalPnlToday) / state.config.maxDailyLoss) * 100)}%` 
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={state.portfolio.totalPnlToday < 0 ? "text-[hsl(var(--loss))]" : "text-[hsl(var(--profit))]"}>
+                      {formatCurrency(state.portfolio.totalPnlToday)}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {((Math.abs(state.portfolio.totalPnlToday) / state.config.maxDailyLoss) * 100).toFixed(0)}% used
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <div className="p-2 rounded-lg bg-muted/30 flex items-center gap-2">
+                    <Gauge className="h-4 w-4 text-muted-foreground" />
+                    <div>
+                      <p className="text-xs text-muted-foreground">Per Trade</p>
+                      <p className="font-mono text-sm font-medium">${state.config.usdPerTrade}</p>
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-muted/30 flex items-center gap-2">
+                    <Target className="h-4 w-4 text-muted-foreground" />
+                    <div>
+                      <p className="text-xs text-muted-foreground">Min Confidence</p>
+                      <p className="font-mono text-sm font-medium">{(state.config.minConfidence * 100).toFixed(0)}%</p>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {state.balances && state.balances.filter(b => b.total > 0).length > 0 && (
+              <Card className="overflow-visible" data-testid="holdings">
+                <CardHeader className="p-4 pb-2">
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <Coins className="h-4 w-4" />
+                    Holdings
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-4 pt-2">
+                  <ScrollArea className="h-[200px]">
+                    <div className="space-y-2">
+                      {state.balances
+                        .filter(b => b.total > 0)
+                        .sort((a, b) => {
+                          if (a.currency === "USD") return -1;
+                          if (b.currency === "USD") return 1;
+                          return b.total - a.total;
+                        })
+                        .slice(0, 15)
+                        .map((balance) => (
+                          <div 
+                            key={balance.currency} 
+                            className="flex items-center justify-between py-1.5 border-b border-border/30 last:border-0"
+                          >
+                            <span className="font-medium text-sm">{balance.currency}</span>
+                            <span className="font-mono text-sm text-muted-foreground">
+                              {balance.total < 0.0001 
+                                ? balance.total.toExponential(2) 
+                                : balance.total.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            )}
           </div>
         </div>
       </main>
