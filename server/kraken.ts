@@ -263,6 +263,26 @@ export class KrakenAPI {
     }));
   }
 
+  async getMultiTimeframeOHLC(pair: string): Promise<{
+    m1: Candle[];
+    m5: Candle[];
+    m15: Candle[];
+    h1: Candle[];
+    h4: Candle[];
+    d1: Candle[];
+  }> {
+    const [m1, m5, m15, h1, h4, d1] = await Promise.all([
+      this.getOHLC(pair, 1),
+      this.getOHLC(pair, 5),
+      this.getOHLC(pair, 15),
+      this.getOHLC(pair, 60),
+      this.getOHLC(pair, 240),
+      this.getOHLC(pair, 1440),
+    ]);
+
+    return { m1, m5, m15, h1, h4, d1 };
+  }
+
   async placeOrder(params: {
     pair: string;
     type: "buy" | "sell";

@@ -5,6 +5,7 @@ import { storage } from "./storage";
 import { KrakenAPI } from "./kraken";
 import { MarketScanner } from "./scanner";
 import { TradingEngine } from "./trader";
+import { telegram } from "./telegram";
 import { BotConfigSchema, TradeModeSchema } from "@shared/schema";
 
 const KRAKEN_API_KEY = process.env.KRAKEN_API_KEY || "";
@@ -98,6 +99,20 @@ export async function registerRoutes(
 
   initializeKraken().then(async (connected) => {
     if (connected) {
+      const state = await storage.getBotState();
+      if (state.config.enabled) {
+        console.log("Auto-starting bot on load...");
+        if (scanner) {
+          await scanner.start();
+        }
+        if (trader) {
+          await trader.start();
+        }
+        await storage.setRunning(true);
+        console.log("Bot auto-started successfully");
+        telegram.notifyBotStarted();
+      }
+      
       setInterval(async () => {
         const state = await storage.getBotState();
         broadcastState(state);
@@ -106,6 +121,10 @@ export async function registerRoutes(
           const balances = await kraken.getBalance();
           await storage.setBalances(balances);
           await storage.setSystemHealth({ lastHeartbeat: Date.now() });
+        }
+        
+        if (trader && state.isRunning && state.config.enabled) {
+          await trader.autoTrade();
         }
       }, 5000);
     }
@@ -132,6 +151,7 @@ export async function registerRoutes(
         if (trader) {
           await trader.start();
         }
+        telegram.notifyBotStarted();
       } else {
         if (scanner) {
           scanner.stop();
@@ -139,6 +159,7 @@ export async function registerRoutes(
         if (trader) {
           trader.stop();
         }
+        telegram.notifyBotStopped();
       }
 
       await storage.setRunning(newRunning);
