@@ -9,89 +9,13 @@ interface KrakenResponse<T = any> {
   result?: T;
 }
 
-class RateLimiter {
-  private tokens: number;
-  private maxTokens: number;
-  private refillRate: number;
-  private lastRefill: number;
-  private queue: Array<{ resolve: () => void; cost: number }> = [];
-  private processing = false;
-
-  constructor(maxTokens: number = 15, refillRate: number = 0.33) {
-    this.maxTokens = maxTokens;
-    this.tokens = maxTokens;
-    this.refillRate = refillRate;
-    this.lastRefill = Date.now();
-  }
-
-  private refill(): void {
-    const now = Date.now();
-    const elapsed = (now - this.lastRefill) / 1000;
-    this.tokens = Math.min(this.maxTokens, this.tokens + elapsed * this.refillRate);
-    this.lastRefill = now;
-  }
-
-  async acquire(cost: number = 1): Promise<void> {
-    return new Promise((resolve) => {
-      this.queue.push({ resolve, cost });
-      this.processQueue();
-    });
-  }
-
-  private async processQueue(): Promise<void> {
-    if (this.processing) return;
-    this.processing = true;
-
-    while (this.queue.length > 0) {
-      this.refill();
-      const next = this.queue[0];
-
-      if (this.tokens >= next.cost) {
-        this.tokens -= next.cost;
-        this.queue.shift();
-        next.resolve();
-      } else {
-        const waitTime = Math.ceil((next.cost - this.tokens) / this.refillRate * 1000);
-        await new Promise(r => setTimeout(r, Math.min(waitTime, 3000)));
-      }
-    }
-
-    this.processing = false;
-  }
-
-  getAvailableTokens(): number {
-    this.refill();
-    return this.tokens;
-  }
-}
-
 export class KrakenAPI {
   private apiKey: string;
   private apiSecret: string;
-  private apiKeyValid: boolean = true;
-  private lastKeyError: number = 0;
-  private publicRateLimiter: RateLimiter;
-  private privateRateLimiter: RateLimiter;
-  private requestCount: number = 0;
-  private lastRequestReset: number = Date.now();
 
   constructor(apiKey: string, apiSecret: string) {
     this.apiKey = apiKey;
     this.apiSecret = apiSecret;
-    this.publicRateLimiter = new RateLimiter(15, 0.33);
-    this.privateRateLimiter = new RateLimiter(20, 0.5);
-  }
-
-  getRequestStats(): { requestCount: number; publicTokens: number; privateTokens: number } {
-    return {
-      requestCount: this.requestCount,
-      publicTokens: Math.floor(this.publicRateLimiter.getAvailableTokens()),
-      privateTokens: Math.floor(this.privateRateLimiter.getAvailableTokens()),
-    };
-  }
-  
-  isApiKeyValid(): boolean {
-    return this.apiKeyValid;
   }
 
   private sign(path: string, data: Record<string, any>): string {
@@ -107,10 +31,7 @@ export class KrakenAPI {
     return hmac.digest("base64");
   }
 
-  async publicGet<T>(endpoint: string, params?: Record<string, any>, cost: number = 1): Promise<T | null> {
-    await this.publicRateLimiter.acquire(cost);
-    this.requestCount++;
-    
+  async publicGet<T>(endpoint: string, params?: Record<string, any>): Promise<T | null> {
     try {
       const url = new URL(`/0/public/${endpoint}`, KRAKEN_API_URL);
       if (params) {
@@ -121,10 +42,6 @@ export class KrakenAPI {
       });
       const data: KrakenResponse<T> = await response.json();
       if (data.error && data.error.length > 0) {
-        if (data.error.some(e => e.includes("Rate limit"))) {
-          console.warn("Kraken rate limit hit, backing off...");
-          await new Promise(r => setTimeout(r, 5000));
-        }
         console.error("Kraken API error:", data.error);
         return null;
       }
@@ -135,10 +52,7 @@ export class KrakenAPI {
     }
   }
 
-  async privatePost<T>(endpoint: string, data: Record<string, any> = {}, cost: number = 1): Promise<T | null> {
-    await this.privateRateLimiter.acquire(cost);
-    this.requestCount++;
-    
+  async privatePost<T>(endpoint: string, data: Record<string, any> = {}): Promise<T | null> {
     try {
       const path = `/0/private/${endpoint}`;
       const signature = this.sign(path, data);
@@ -154,21 +68,7 @@ export class KrakenAPI {
       });
       const result: KrakenResponse<T> = await response.json();
       if (result.error && result.error.length > 0) {
-        if (result.error.some(e => e.includes("Rate limit"))) {
-          console.warn("Kraken private rate limit hit, backing off...");
-          await new Promise(r => setTimeout(r, 5000));
-        }
-        const isKeyError = result.error.some(e => e.includes("Invalid key") || e.includes("EAPI:Invalid"));
-        if (isKeyError) {
-          this.apiKeyValid = false;
-          const now = Date.now();
-          if (now - this.lastKeyError > 60000) {
-            console.warn("Kraken API key is invalid - private API calls disabled. Check your API credentials.");
-            this.lastKeyError = now;
-          }
-        } else {
-          console.error("Kraken private API error:", result.error);
-        }
+        console.error("Kraken private API error:", result.error);
         return null;
       }
       return result.result || null;
@@ -184,8 +84,6 @@ export class KrakenAPI {
   }
 
   async getBalance(): Promise<AccountBalance[]> {
-    if (!this.apiKeyValid) return [];
-    
     const result = await this.privatePost<Record<string, string>>("Balance");
     if (!result) return [];
     
@@ -247,7 +145,7 @@ export class KrakenAPI {
   }
 
   async getOHLC(pair: string, interval: number = 15): Promise<Candle[]> {
-    const result = await this.publicGet<Record<string, any>>("OHLC", { pair, interval }, 2);
+    const result = await this.publicGet<Record<string, any>>("OHLC", { pair, interval });
     if (!result) return [];
     
     const key = Object.keys(result).find(k => k !== "last");
@@ -261,26 +159,6 @@ export class KrakenAPI {
       close: parseFloat(row[4]),
       volume: parseFloat(row[6]),
     }));
-  }
-
-  async getMultiTimeframeOHLC(pair: string): Promise<{
-    m1: Candle[];
-    m5: Candle[];
-    m15: Candle[];
-    h1: Candle[];
-    h4: Candle[];
-    d1: Candle[];
-  }> {
-    const [m1, m5, m15, h1, h4, d1] = await Promise.all([
-      this.getOHLC(pair, 1),
-      this.getOHLC(pair, 5),
-      this.getOHLC(pair, 15),
-      this.getOHLC(pair, 60),
-      this.getOHLC(pair, 240),
-      this.getOHLC(pair, 1440),
-    ]);
-
-    return { m1, m5, m15, h1, h4, d1 };
   }
 
   async placeOrder(params: {

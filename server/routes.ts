@@ -5,12 +5,11 @@ import { storage } from "./storage";
 import { KrakenAPI } from "./kraken";
 import { MarketScanner } from "./scanner";
 import { TradingEngine } from "./trader";
-import { telegram } from "./telegram";
 import { BotConfigSchema, TradeModeSchema } from "@shared/schema";
 
 const KRAKEN_API_KEY = process.env.KRAKEN_API_KEY || "";
 const KRAKEN_API_SECRET = process.env.KRAKEN_API_SECRET || "";
-const SESSION_SECRET = process.env.SESSION_SECRET || process.env.VITE_SESSION_TOKEN || "";
+const SESSION_SECRET = process.env.SESSION_SECRET || "";
 
 let kraken: KrakenAPI | null = null;
 let scanner: MarketScanner | null = null;
@@ -66,12 +65,7 @@ function requireAuth(req: any, res: any, next: any) {
     return next();
   }
   
-  const sessionToken = req.headers["x-session-token"];
-  if (sessionToken === SESSION_SECRET) {
-    return next();
-  }
-  
-  if (process.env.VITE_SESSION_TOKEN && sessionToken === process.env.VITE_SESSION_TOKEN) {
+  if (req.headers["x-session-token"] === SESSION_SECRET) {
     return next();
   }
   
@@ -99,20 +93,6 @@ export async function registerRoutes(
 
   initializeKraken().then(async (connected) => {
     if (connected) {
-      const state = await storage.getBotState();
-      if (state.config.enabled) {
-        console.log("Auto-starting bot on load...");
-        if (scanner) {
-          await scanner.start();
-        }
-        if (trader) {
-          await trader.start();
-        }
-        await storage.setRunning(true);
-        console.log("Bot auto-started successfully");
-        telegram.notifyBotStarted();
-      }
-      
       setInterval(async () => {
         const state = await storage.getBotState();
         broadcastState(state);
@@ -121,10 +101,6 @@ export async function registerRoutes(
           const balances = await kraken.getBalance();
           await storage.setBalances(balances);
           await storage.setSystemHealth({ lastHeartbeat: Date.now() });
-        }
-        
-        if (trader && state.isRunning && state.config.enabled) {
-          await trader.autoTrade();
         }
       }, 5000);
     }
@@ -151,7 +127,6 @@ export async function registerRoutes(
         if (trader) {
           await trader.start();
         }
-        telegram.notifyBotStarted();
       } else {
         if (scanner) {
           scanner.stop();
@@ -159,7 +134,6 @@ export async function registerRoutes(
         if (trader) {
           trader.stop();
         }
-        telegram.notifyBotStopped();
       }
 
       await storage.setRunning(newRunning);
@@ -234,19 +208,19 @@ export async function registerRoutes(
       }
 
       if (trader) {
-        const result = await trader.openTrade(candidate);
-        if (result.trade) {
+        const trade = await trader.openTrade(candidate);
+        if (trade) {
           const updatedState = await storage.getBotState();
           broadcastState(updatedState);
-          res.json({ success: true, trade: result.trade });
+          res.json({ success: true, trade });
         } else {
-          res.status(400).json({ error: result.error || "Failed to open trade" });
+          res.status(400).json({ error: "Failed to open trade" });
         }
       } else {
         res.status(400).json({ error: "Trader not initialized" });
       }
     } catch (error) {
-      res.status(500).json({ error: "Failed to open trade: " + (error instanceof Error ? error.message : "Unknown error") });
+      res.status(500).json({ error: "Failed to open trade" });
     }
   });
 

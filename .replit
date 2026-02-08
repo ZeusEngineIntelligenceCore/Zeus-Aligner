@@ -18,6 +18,7 @@ run = ["node", "./dist/index.cjs"]
 build = ["npm", "run", "build"]
 
 [workflows]
+runButton = "Project"
 
 [[workflows.workflow]]
 name = "Project"
@@ -31,31 +32,32 @@ args = "Start application"
 [[workflows.workflow]]
 name = "Start application"
 author = "agent"
-mode = "parallel"
-
-[[workflows.workflow.tasks]]
-task = "packager.installForAll"
-
-[[workflows.workflow.tasks]]
-task = "packager.installForAll"
-
-[[workflows.workflow.tasks]]
-task = "packager.installForAll"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "Run"
+args = "npm run dev"
+waitForPort = 5000
 
-[userenv]
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run dev"
 
-[userenv.shared]
-VITE_SESSION_TOKEN = "bot-session-2024"
+[[workflows.workflow.tasks]]
+task = "packager.installForLanguage"
+args = "nodejs"
 
-[rules]
+[[workflows.workflow.tasks]]
+task = "packager.installForLanguage"
+args = "nix"
 
-[rules.formatter]
+[[workflows.workflow.tasks]]
+task = "packager.installForLanguage"
+args = "nix"
 
-[rules.formatter.fileExtensions]
+[[workflows.workflow.tasks]]
+task = "packager.installForLanguage"
+args = "nix"
 
-[rules.formatter.fileExtensions.".json"]
-id = "module:nodejs-20/formatter:prettier"
+[[workflows.workflow.tasks]]
+task = "packager.installForLanguage"
+args = "nix"

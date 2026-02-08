@@ -7,24 +7,14 @@ async function throwIfResNotOk(res: Response) {
   }
 }
 
-const SESSION_TOKEN = import.meta.env.VITE_SESSION_TOKEN || "";
-
 export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
 ): Promise<Response> {
-  const headers: Record<string, string> = {};
-  if (data) {
-    headers["Content-Type"] = "application/json";
-  }
-  if (SESSION_TOKEN) {
-    headers["x-session-token"] = SESSION_TOKEN;
-  }
-  
   const res = await fetch(url, {
     method,
-    headers,
+    headers: data ? { "Content-Type": "application/json" } : {},
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });

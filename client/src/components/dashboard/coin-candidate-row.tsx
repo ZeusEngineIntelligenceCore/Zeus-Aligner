@@ -1,10 +1,9 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScoreBar } from "./score-bar";
 import { formatPrice, formatPercent, formatCompact } from "@/lib/formatters";
 import type { CoinCandidate } from "@shared/schema";
-import { TrendingUp, TrendingDown, Target, Zap, AlertTriangle, Play, Info } from "lucide-react";
+import { TrendingUp, TrendingDown, Target, Zap, AlertTriangle, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface CoinCandidateRowProps {
@@ -75,88 +74,18 @@ export function CoinCandidateRow({ candidate, onTrade, isTrading }: CoinCandidat
       </div>
       
       <div className="col-span-2">
-        <div className="flex items-center gap-1">
+        <ScoreBar
+          value={candidate.prebreakoutScore}
+          label="Breakout"
+          size="sm"
+          variant="gradient"
+        />
+        <div className="mt-1">
           <ScoreBar
             value={candidate.confidence}
-            label="Signal"
+            label="Confidence"
             size="sm"
-            variant="gradient"
           />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-5 w-5 p-0">
-                <Info className="h-3 w-3 text-muted-foreground" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="left" className="max-w-[280px]">
-              <div className="space-y-1 text-xs">
-                <p className="font-semibold">Indicators</p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
-                  {candidate.indicators.rsi !== null && (
-                    <>
-                      <span className="text-muted-foreground">RSI:</span>
-                      <span className={cn(
-                        "font-mono",
-                        candidate.indicators.rsi < 30 ? "text-[hsl(var(--profit))]" : 
-                        candidate.indicators.rsi > 70 ? "text-[hsl(var(--loss))]" : ""
-                      )}>
-                        {candidate.indicators.rsi.toFixed(1)}
-                      </span>
-                    </>
-                  )}
-                  {candidate.indicators.macdHist !== null && (
-                    <>
-                      <span className="text-muted-foreground">MACD:</span>
-                      <span className={cn(
-                        "font-mono",
-                        candidate.indicators.macdHist > 0 ? "text-[hsl(var(--profit))]" : "text-[hsl(var(--loss))]"
-                      )}>
-                        {candidate.indicators.macdHist > 0 ? "+" : ""}{candidate.indicators.macdHist.toFixed(6)}
-                      </span>
-                    </>
-                  )}
-                  {candidate.indicators.bbWidth !== null && (
-                    <>
-                      <span className="text-muted-foreground">BB Width:</span>
-                      <span className="font-mono">{(candidate.indicators.bbWidth * 100).toFixed(2)}%</span>
-                    </>
-                  )}
-                  {candidate.indicators.atr !== null && (
-                    <>
-                      <span className="text-muted-foreground">ATR:</span>
-                      <span className="font-mono">{candidate.indicators.atr.toFixed(6)}</span>
-                    </>
-                  )}
-                </div>
-                {candidate.scenarios.length > 0 && (
-                  <div className="pt-1 border-t border-border/50">
-                    <p className="text-muted-foreground">Scenarios:</p>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {candidate.scenarios.map((s) => (
-                        <Badge key={s} variant="outline" className="text-[10px] px-1 py-0">
-                          {s.replace(/_/g, " ")}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </TooltipContent>
-          </Tooltip>
-        </div>
-        <div className="mt-1 flex gap-1 text-[10px]">
-          <span className={cn(
-            "px-1 rounded",
-            candidate.goldcoinScore >= 0.6 ? "bg-amber-500/20 text-amber-500" : "bg-muted/30 text-muted-foreground"
-          )}>
-            GC:{(candidate.goldcoinScore * 100).toFixed(0)}
-          </span>
-          <span className={cn(
-            "px-1 rounded",
-            candidate.surgeScore >= 0.6 ? "bg-emerald-500/20 text-emerald-500" : "bg-muted/30 text-muted-foreground"
-          )}>
-            SG:{(candidate.surgeScore * 100).toFixed(0)}
-          </span>
         </div>
       </div>
       
